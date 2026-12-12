@@ -1,0 +1,9 @@
+mapproxy-ca.key
+mapproxy-ca.crt
+/mapproxy
+rules.json
+rules.*.json
+!rules.example.json
+.rules-*.json
+*.har
+.DS_Store

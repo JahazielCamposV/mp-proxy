@@ -1,0 +1,7 @@
+{
+  "filter": ["example.com", "*.example.com"],
+  "rules": [
+    { "from": "https://www.example.com/", "to": "http://localhost:3000/index.html" },
+    { "from": "https://www.example.com/mapproxy-demo/*", "to": "http://localhost:3000/*" }
+  ]
+}

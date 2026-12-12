@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mapproxy · inspector</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <div class="brand">map<span>proxy</span></div>
+  <input type="search" id="q" title="Busca en la URL, los headers, los bodies y los nombres de operaciones GraphQL. Atajo: /" placeholder="Buscar en URL, headers, bodies y operaciones GraphQL…   ( / para enfocar )" autocomplete="off">
+  <label class="chk" title="Muestra solo las peticiones GraphQL"><input type="checkbox" id="gqlOnly"> Solo GraphQL</label>
+  <div class="hostpick">
+    <button id="hostBtn" title="Filtrar por host">Todos los hosts ▾</button>
+    <div id="hostPop">
+      <input type="text" id="hostQ" placeholder="Buscar host… (ej. example)" spellcheck="false" autocomplete="off">
+      <div class="hp-actions">
+        <button id="hostMatch" class="small">Seleccionar coincidencias</button>
+        <button id="hostClear" class="small">Todos (limpiar)</button>
+        <span id="hostInfo" class="dim"></span>
+      </div>
+      <div id="hostList"></div>
+    </div>
+  </div>
+  <select id="status" title="Filtrar por status de la respuesta">
+    <option value="">Todos los status</option>
+    <option value="pending">Pendientes</option>
+    <option value="ws">WebSockets</option>
+    <option value="2">2xx</option>
+    <option value="3">3xx</option>
+    <option value="bad">4xx / 5xx / error</option>
+    <option value="gqlerr">GraphQL con errors</option>
+  </select>
+  <select id="type" title="Filtrar por tipo de contenido"><option value="">Todos los tipos</option></select>
+  <label class="chk" title="Baja la lista automáticamente cuando llegan peticiones"><input type="checkbox" id="follow" checked> Seguir lo nuevo</label>
+  <span id="count" title="Peticiones que se ven, de las que hay en memoria"></span>
+  <button id="newReq" title="Componer una petición desde cero">Nueva petición</button>
+  <button id="modeChip" title="Qué sitios se interceptan. Clic para cambiarlo.">Interceptando…</button>
+  <button id="rulesBtn" title="Sitios que se interceptan y reglas de mapeo de rutas">Sitios y reglas<span class="n" id="rulesN" style="display:none">0</span></button>
+  <button id="har" title="Exporta lo que está visible en formato HAR (se abre en el Network de DevTools)">Exportar HAR</button>
+  <button id="clear" title="Borra la lista de peticiones (no toca sitios ni reglas)">Limpiar</button>
+  <span id="conn" title="Conexión del inspector con el proxy">● Conectando…</span>
+</header>
+<main>
+  <div id="list">
+    <table>
+      <colgroup><col class="c-id"><col class="c-m"><col class="c-s"><col class="c-h"><col><col class="c-t"><col class="c-z"><col class="c-d"><col class="c-w"></colgroup>
+      <thead><tr><th>#</th><th>Método</th><th>Status</th><th>Host</th><th>Ruta / operación</th><th>Tipo</th><th class="num">Tamaño</th><th class="num">Tiempo</th><th>Cascada</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="emptyList" class="empty-list"></div>
+  </div>
+  <div id="split"></div>
+  <div id="detail" class="empty">Selecciona una petición de la lista para ver su request, response y headers.</div>
+</main>
+<div id="modal">
+  <div class="mbox">
+    <div class="mhead"><h3>Sitios y reglas</h3></div>
+    <div class="unsaved" id="unsavedBar"><span>Hay cambios sin guardar en las reglas de mapeo.</span><button id="ubSave" class="small primary">Guardar y aplicar</button><button id="ubDiscard" class="small">Descartar</button><button id="ubKeep" class="small">Seguir editando</button></div>
+    <div class="mbody">
+      <div class="sect">
+        <div class="shead"><h5>Sitios que se interceptan</h5><span class="tag">Se guarda al instante</span></div>
+        <div class="sites" style="margin-bottom:0">
+          <label class="chk" style="color:var(--text);font-weight:600"><input type="checkbox" id="allSites"> Interceptar todos los sitios</label>
+          <div id="listPart" style="margin-top:10px">
+            <h5>Solo estos sitios</h5>
+            <div class="chips" id="siteChips"></div>
+            <div class="row"><input type="text" id="siteIn" spellcheck="false" placeholder="www.sitio.com, *.sitio.com o pega una URL"><button id="siteAdd" class="small primary">Agregar sitio</button></div>
+          </div>
+          <div style="margin-top:12px">
+            <h5>Excluidos (nunca se descifran; útil si un sitio falla al interceptarlo)</h5>
+            <div class="chips" id="exclChips"></div>
+            <div class="row"><input type="text" id="exclIn" spellcheck="false" placeholder="banco.com, *.apple.com…"><button id="exclAdd" class="small">Excluir</button></div>
+          </div>
+          <div id="siteMsg">Se aplica al instante. Si un sitio ya estaba abierto, recarga la pestaña.</div>
+        </div>
+      </div>
+      <div class="sect">
+        <div class="shead"><h5>Reglas de mapeo</h5><span class="tag warn">Requiere Guardar y aplicar</span><span id="dirty" class="dirty"></span><span class="grow"></span><span class="msg" id="saveMsg"></span><button id="mCancel" class="small">Descartar cambios</button><button id="saveRules" class="small primary">Guardar y aplicar</button></div>
+        <p class="hint">Cuando la URL de una petición coincida con una regla, el proxy la envía al destino que indiques, por ejemplo tu localhost. Solo aplica a los sitios interceptados.</p>
+        <details class="how"><summary>¿Cómo funcionan?</summary><p class="hint" id="rulesHint" style="margin-top:8px"></p></details>
+        <div id="mapScope" style="display:none">
+          <span class="dim" style="font-size:12px;margin-right:6px">Alcance de la regla nueva:</span>
+          <button class="small" data-scope="site">Todo el sitio</button>
+          <button class="small" data-scope="dir">Esta carpeta</button>
+          <button class="small" data-scope="path">Solo esta ruta</button>
+          <span id="scopeDesc" class="dim" style="font-size:12px;margin-left:8px"></span>
+        </div>
+        <div class="rulecols" id="ruleCols"><span></span><span>Activa</span><span>Cuando la URL sea…</span><span></span><span>Enviarla a…</span><span></span></div>
+        <div id="ruleList"></div>
+        <button id="addRule" class="small" style="margin-top:10px">+ Agregar regla</button>
+        <div class="tester">
+          <div class="hint" style="margin:0 0 6px">Probar una URL con las reglas del editor (aunque no estén guardadas):</div>
+          <div class="row"><input type="text" id="testUrl" placeholder="https://www.sitio.com/api/productos?page=1"><button id="testBtn" class="small">Probar</button></div>
+          <div id="testOut"></div>
+        </div>
+      </div>
+    </div>
+    <div class="mfoot"><span class="msg"></span><button id="mClose">Cerrar</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="cmodal">
+  <div class="mbox">
+    <div class="mhead"><h3 id="cTitle">Editar y reenviar</h3><button id="cClose" class="small">Cerrar</button></div>
+    <div class="mbody">
+      <div class="crow">
+        <select id="cMethod"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select>
+        <input type="text" id="cUrl" spellcheck="false" placeholder="https://qa.sitio.com/graphql">
+      </div>
+      <div class="crow" style="align-items:center;gap:16px">
+        <label class="chk" id="cGqlWrap"><input type="checkbox" id="cGql"> Editar como GraphQL (query y variables)</label>
+        <label class="chk"><input type="checkbox" id="cRules" checked> Aplicar reglas de mapeo</label>
+      </div>
+      <div id="cGqlFields" class="cgrid">
+        <div class="field full"><label>operationName</label><input type="text" id="cOp" spellcheck="false" style="width:100%;font-family:var(--mono);font-size:12px"></div>
+        <div class="field"><label>Query</label><textarea id="cQuery" rows="14" spellcheck="false"></textarea></div>
+        <div class="field"><label>Variables (JSON)</label><textarea id="cVars" rows="14" spellcheck="false"></textarea><div class="err" id="cVarsErr"></div></div>
+      </div>
+      <button id="cAddBody" class="small" style="display:none">Agregar body</button>
+      <div id="cRawField" class="field"><label>Body</label><textarea id="cBody" rows="12" spellcheck="false"></textarea></div>
+      <div class="field" style="margin-top:12px"><label>Headers (uno por línea: Nombre: valor)</label><textarea id="cHeaders" rows="8" spellcheck="false"></textarea></div>
+    </div>
+    <div class="mfoot"><span class="msg" id="cMsg">Se envía con tus cookies y tokens: actúa como tú.</span><button id="cCancel">Cancelar</button><button id="cSend" class="primary">Enviar ⌘↵</button></div>
+  </div>
+</div>
+<script src="./app.js"></script>
+</body>
+</html>

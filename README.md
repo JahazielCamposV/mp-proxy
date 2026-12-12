@@ -1,0 +1,102 @@
+# mapproxy
+
+Proxy HTTP/HTTPS local para depurar: intercepta solo los sitios del filtro, muestra las peticiones en un
+inspector web en vivo (con soporte de GraphQL) y redirige rutas con reglas de mapeo.
+
+## Instalación
+    go build -o mapproxy ./cmd/mapproxy
+    # o sin clonar:  go install github.com/JahazielCamposV/mp-proxy/cmd/mapproxy@latest
+
+## Arranque más simple
+    ./mapproxy -chrome
+Sin archivo de config se crea `rules.json`, interceptando todos los sitios.
+
+## Arranque rápido (Mac)
+    ./mapproxy -chrome -open https://www.example.com/
+    ./mapproxy -config rules.example.json -chrome -open https://www.example.com/
+    # o con Go:  go run ./cmd/mapproxy -chrome -open https://www.example.com/
+
+`rules.example.json` y la carpeta `example/` son una demo de Route mapping: sirve `example/` en `localhost:3000` (por ejemplo `cd example && python3 -m http.server 3000`) y abre `https://www.example.com/`; la página mostrará el contenido local.
+
+`-chrome` abre un Chrome aislado que ya usa el proxy y confía solo en la CA de mapproxy, con dos pestañas:
+el sitio y el inspector (http://127.0.0.1:8889). No se instala nada en el sistema, y tu Chrome normal no se toca.
+
+## Inspector
+- El indicador junto a "Sitios y reglas" dice siempre qué se intercepta (todos los sitios, N sitios o nada) y abre ese diálogo al hacer clic; "En vivo" arriba a la derecha indica que el inspector está conectado al proxy.
+- Por defecto se **interceptan todos los sitios**: todo aparece completo.
+- **Selector de hosts**: buscas (ej. "example"), marcas uno o varios, o presionas Enter para seleccionar todas las
+  coincidencias. Los hosts están ordenados por cantidad de peticiones, y la selección se recuerda.
+  "Filtrar por este host" en el detalle filtra directo.
+- **Excluidos** (en Sitios y reglas, o con "Dejar de interceptar este host" en el detalle, que se puede deshacer): pasan sin descifrar y aparecen como 🔒.
+  Útil si algún sitio falla al interceptarlo.
+- Con "Interceptar todos los sitios" desactivado, solo se descifra la lista de sitios.
+- Los WebSockets funcionan a través del proxy (status 101) y se pueden filtrar.
+- La lista muestra las peticiones en vivo, con una cascada de tiempos. Las pendientes aparecen rayadas.
+- Búsqueda (tecla `/`): revisa URL, headers, bodies de request y response, y nombres de operaciones GraphQL.
+- Filtros: Solo GraphQL, host, status (incluido "GraphQL con errors") y tipo.
+- Detalle: pestaña GraphQL (operación, query, variables, errors y data), Request, Response y Headers.
+- Copiar cURL, Exportar HAR (de lo visible, se abre en el Network de DevTools) y Limpiar (pide una segunda confirmación con un clic).
+- Con ↑ y ↓ navegas entre peticiones.
+
+GraphQL se detecta en POST JSON (una operación o un lote), en GET con `?query=` y en persisted queries (APQ).
+Para ver los bodies, el proxy pide gzip al servidor y lo descomprime.
+Todo vive en memoria: 5000 peticiones y 5 MB por body (ajusta con `-max` y `-body-mb`).
+
+## Route mapping desde el inspector
+- **Reglas** (arriba a la derecha): agrega, edita, activa o desactiva, reordena y borra reglas.
+- **Mapear…** en el detalle de una petición: eliges el alcance (**Todo el sitio**, que es el default, **Esta carpeta** o **Solo esta ruta**) y escribes el destino.
+- **Probar**: pegas una URL y ves qué regla aplica y a dónde iría, antes de guardar.
+- **Guardar y aplicar**: entra en efecto al instante, sin reiniciar, y se guarda en el archivo de config.
+- **Sitios**: agrega o quita dominios en caliente (`qa.sitio.com`, `*.sitio.com` o pegando una URL). La CA se reemite con la misma llave, así que el Chrome aislado la sigue aceptando. Si un sitio ya estaba abierto, recarga la pestaña.
+
+## Editar y reenviar
+- **Editar y reenviar** en el detalle, o **Nueva petición** arriba: editas método, URL, headers y body.
+  Para GraphQL, editas operationName, query y variables por separado. Para enviar: ⌘↵.
+- La respuesta aparece como fila nueva, marcada "reenviada de #N". Lleva tus cookies y tokens: úsalo en QA o dev.
+- "Aplicar reglas de mapeo" decide si el reenvío pasa por las reglas.
+
+## Red corporativa
+- `-upstream-proxy http://proxy.empresa.com:8080`: sale por el proxy corporativo (acepta usuario:contraseña en la URL).
+  Localhost e IPs privadas salen directo. `-upstream-bypass intranet.example,qa.example.com` agrega dominios que también salen directo.
+- `-insecure-upstream`: acepta certificados autofirmados o inválidos de los servidores interceptados (QA o dev).
+  En Mac, la CA corporativa instalada en el llavero ya se respeta sin este flag.
+
+## Flags
+- `-addr`    proxy (default `127.0.0.1:8888`)
+- `-ui`      inspector (default `127.0.0.1:8889`)
+- `-config`  archivo de reglas (default `rules.json`)
+- `-chrome`  abre el Chrome aislado
+- `-open`    URL a abrir en ese Chrome
+- `-max`     peticiones que se guardan en memoria (default `5000`, mínimo 1)
+- `-body-mb` MB máximos que se guardan por body (default `5`, 0 no guarda bodies). Un body más grande se reenvía completo, pero el inspector solo guarda el inicio.
+- `-upstream-proxy`, `-upstream-bypass`, `-insecure-upstream`: ver "Red corporativa". `-upstream-proxy` solo acepta `http://`.
+
+## rules.json
+- `all`: `true` intercepta todos los sitios (salvo `exclude`). Si el archivo no trae `all`, se intercepta todo solo cuando `filter` está vacío; con un `filter` con hosts, solo se interceptan esos. Un `"*"` en `filter` equivale a `all: true`.
+  Ejemplo: `{"filter":["example.com","*.example.com"],"rules":[]}` intercepta solo example.com; el resto pasa como túnel.
+- `filter`: los hosts que se interceptan cuando `all` es `false` (se admite `*.dominio.com`).
+- `exclude`: hosts que nunca se descifran, aunque `all` sea `true` o estén en `filter`. Las exclusiones ganan.
+- Lo que no se intercepta (fuera del filtro o excluido) pasa como túnel HTTPS: no se descifra, pero sí aparece en el inspector como 🔒, con host, bytes y duración.
+- `rules`: reglas de mapeo, `from` → `to`. Un `*` al final copia el resto del path y del query string. Ejemplo:
+      { "from": "https://www.example.com/api/*", "to": "http://localhost:8080/api/*" }
+
+## La CA
+Los archivos de la CA se crean en el directorio desde el que ejecutas mapproxy: arráncalo siempre desde el mismo directorio para reutilizar la CA.
+La primera vez se generan `mapproxy-ca.crt` y `mapproxy-ca.key`. En modo "todos los sitios" la CA puede firmar
+cualquier dominio, pero solo el Chrome aislado confía en ella: no la instales en el sistema en ese modo.
+En modo lista, la CA lleva Name Constraints y solo puede firmar para esos dominios.
+No subas `mapproxy-ca.key` a Git. El HAR exportado incluye cookies y tokens: trátalo como secreto.
+
+## Limitaciones
+Los WebSockets seguros (`wss://`) funcionan en hosts interceptados. No se soporta `ws://` (sin TLS) por la ruta del proxy HTTP: se quita la cabecera `Upgrade`, así que el handshake no se completa.
+Hacia el navegador usa HTTP/1.1 (hacia el servidor, HTTP/2).
+
+## Estructura
+- `cmd/mapproxy`: flags, validación y arranque.
+- `internal/config`: configuración (`rules.json`), reglas de mapeo, sitios y su validación.
+- `internal/ca`: la CA local, sus Name Constraints y los certificados por host.
+- `internal/graphql`: detección de operaciones GraphQL y de `errors` en la respuesta.
+- `internal/capture`: peticiones capturadas, el almacén en memoria con suscriptores y el export a HAR.
+- `internal/proxy`: el proxy (HTTP, CONNECT, túneles, WebSockets), la config en vivo y el reenvío con captura.
+- `internal/inspector`: la API HTTP del inspector y la interfaz web (`web/`: `index.html`, `app.js`, `style.css`).
+- `internal/browser`: el Chrome aislado y el hash SPKI de la CA.
