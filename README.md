@@ -100,3 +100,6 @@ Hacia el navegador usa HTTP/1.1 (hacia el servidor, HTTP/2).
 - `internal/proxy`: el proxy (HTTP, CONNECT, túneles, WebSockets), la config en vivo y el reenvío con captura.
 - `internal/inspector`: la API HTTP del inspector y la interfaz web (`web/`: `index.html`, `app.js`, `style.css`).
 - `internal/browser`: el Chrome aislado y el hash SPKI de la CA.
+
+## Licencia
+MIT. Consulta el archivo [LICENSE](LICENSE).
