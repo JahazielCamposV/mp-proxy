@@ -3,23 +3,72 @@
 Proxy HTTP/HTTPS local para depurar: intercepta solo los sitios del filtro, muestra las peticiones en un
 inspector web en vivo (con soporte de GraphQL) y redirige rutas con reglas de mapeo.
 
-## Instalación
+## Guía rápida: hazlo funcionar en tu máquina
+
+### 1. Requisitos
+- [Go](https://go.dev/dl/) 1.22 o superior (`go version` para comprobarlo).
+- Google Chrome (en Linux también sirve Chromium).
+
+Funciona en macOS, Windows y Linux. No tiene más dependencias.
+
+### 2. Consigue el binario
+Con el repositorio (incluye la demo de `example/`):
+
+    git clone https://github.com/JahazielCamposV/mp-proxy.git
+    cd mp-proxy
     go build -o mapproxy ./cmd/mapproxy
-    # o sin clonar:  go install github.com/JahazielCamposV/mp-proxy/cmd/mapproxy@latest
 
-## Arranque más simple
-    ./mapproxy -chrome
-Sin archivo de config se crea `rules.json`, interceptando todos los sitios.
+O sin clonar:
 
-## Arranque rápido (Mac)
+    go install github.com/JahazielCamposV/mp-proxy/cmd/mapproxy@latest
+
+`go install` deja el binario en `~/go/bin`. Si la terminal responde `command not found`, agrega esa carpeta al `PATH` o usa la ruta completa (`~/go/bin/mapproxy`). En ese caso escribe `mapproxy` donde esta guía dice `./mapproxy`. En Windows el binario es `mapproxy.exe`.
+
+### 3. Arráncalo
+
     ./mapproxy -chrome -open https://www.example.com/
-    ./mapproxy -config rules.example.json -chrome -open https://www.example.com/
-    # o con Go:  go run ./cmd/mapproxy -chrome -open https://www.example.com/
 
-`rules.example.json` y la carpeta `example/` son una demo de Route mapping: sirve `example/` en `localhost:3000` (por ejemplo `cd example && python3 -m http.server 3000`) y abre `https://www.example.com/`; la página mostrará el contenido local.
+La primera vez se crean solos, en la carpeta desde donde lo ejecutas:
+- `rules.json`, interceptando todos los sitios;
+- `mapproxy-ca.crt` y `mapproxy-ca.key`, la CA propia de tu máquina.
+
+Arráncalo siempre desde la misma carpeta: ahí busca la configuración y la CA.
 
 `-chrome` abre un Chrome aislado que ya usa el proxy y confía solo en la CA de mapproxy, con dos pestañas:
 el sitio y el inspector (http://127.0.0.1:8889). No se instala nada en el sistema, y tu Chrome normal no se toca.
+Ese Chrome muestra un aviso amarillo sobre el flag `--ignore-certificate-errors-spki-list`: es lo esperado y se puede cerrar.
+
+### 4. Comprueba que intercepta
+Navega en la pestaña del sitio: cada petición aparece en vivo en el inspector, con su status, tiempos, headers y bodies.
+
+### 5. Manda una ruta a tu localhost
+1. En el inspector, haz clic en una petición y luego en **Mapear…**.
+2. Elige el alcance (todo el sitio, esa carpeta o solo esa ruta) y escribe el destino, por ejemplo `http://localhost:3000/*`.
+3. Presiona **Guardar y aplicar** y recarga el sitio.
+
+Sabes que el mapeo se está aplicando porque:
+- la petición lleva la etiqueta **mapeada** en la lista;
+- su detalle muestra **Original** y **Destino**;
+- la terminal la registra con `⇒` seguido del destino.
+
+### 6. Prueba la demo incluida (opcional)
+Con el repositorio clonado, en dos terminales:
+
+    python3 -m http.server 3000 -d example
+    ./mapproxy -config rules.example.json -chrome -open https://www.example.com/
+
+La página de `https://www.example.com/` mostrará el contenido local de `example/`.
+
+### 7. Detenlo
+`Ctrl+C` en la terminal. Cierra también el Chrome aislado.
+
+### Si algo no funciona
+- **No abre Chrome**: la terminal dice que no lo encontró y muestra los flags para abrirlo a mano.
+- **`address already in use`**: otro programa usa el puerto 8888 u 8889. Cambia los puertos con `-addr 127.0.0.1:9000 -ui 127.0.0.1:9001`.
+- **Un sitio falla al interceptarlo**: en el detalle de una de sus peticiones usa "Dejar de interceptar este host"; pasará sin descifrar.
+- **Guardaste una regla y no cambia nada**: las reglas solo afectan a peticiones nuevas; recarga el sitio. Revisa también que la regla esté activa y pruébala con **Probar** en "Sitios y reglas".
+- **El sitio usa certificados autofirmados (QA o dev)**: agrega `-insecure-upstream`.
+- **Estás detrás de un proxy corporativo**: ver "Red corporativa".
 
 ## Inspector
 - El indicador junto a "Sitios y reglas" dice siempre qué se intercepta (todos los sitios, N sitios o nada) y abre ese diálogo al hacer clic; "En vivo" arriba a la derecha indica que el inspector está conectado al proxy.
