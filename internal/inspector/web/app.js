@@ -423,14 +423,13 @@ async function openRules(prefill) {
     `Al guardar con <b>Guardar y aplicar</b> entran en efecto al instante y se escriben en <code>${esc(R.path)}</code>.`;
   renderSites();
   $("#saveMsg").textContent = ""; $("#saveMsg").className = "msg";
-  $("#testOut").innerHTML = "";
   $("#mapScope").style.display = prefill ? "flex" : "none";
   if (prefill) {
     R.edit.unshift(prefill.rule);
     $("#testUrl").value = prefill.url;
     R.scopeUrl = new URL(prefill.url);
     applyScope("site");
-  }
+  } else retest();
   renderRules();
   $("#modal").classList.add("on");
   if (!prefill && !R.filter.length) $("#siteIn").focus();
@@ -494,7 +493,7 @@ function closeRules() {
   closeModal();
 }
 $("#ubKeep").onclick = () => $("#unsavedBar").classList.remove("on");
-$("#ubDiscard").onclick = () => { R.edit = clone(R.saved); R.errors = []; $("#unsavedBar").classList.remove("on"); closeModal(); };
+$("#ubDiscard").onclick = () => { R.edit = clone(R.saved); R.errors = []; retest(); $("#unsavedBar").classList.remove("on"); closeModal(); };
 $("#ubSave").onclick = async () => { if (await saveRules()) { $("#unsavedBar").classList.remove("on"); closeModal(); } else $("#unsavedBar").classList.remove("on"); };
 function renderRules() {
   const list = $("#ruleList");
@@ -522,6 +521,7 @@ $("#ruleList").addEventListener("input", ev => {
   if (k === "on") { r.disabled = !ev.target.checked; if (!r.disabled) delete r.disabled; row.classList.toggle("off", !!r.disabled); }
   else r[k] = ev.target.value;
   syncDirty();
+  retest(k === "on" ? 0 : 300); // text input: no re-render (keeps focus and caret) and debounced
 });
 $("#ruleList").addEventListener("click", ev => {
   const b = ev.target.closest("button"); if (!b) return;
@@ -529,23 +529,34 @@ $("#ruleList").addEventListener("click", ev => {
   if (a === "del") R.edit.splice(i, 1);
   if (a === "up" && i > 0) [R.edit[i - 1], R.edit[i]] = [R.edit[i], R.edit[i - 1]];
   if (a === "down" && i < R.edit.length - 1) [R.edit[i + 1], R.edit[i]] = [R.edit[i], R.edit[i + 1]];
-  R.errors = []; R.hit = -1; renderRules();
+  R.errors = []; retest(); renderRules();
 });
 $("#addRule").onclick = () => {
   const host = R.filter.find(f => !f.startsWith("*.")) || (R.filter[0] || "").replace(/^\*\./, "");
   R.edit.push({ from: host ? `https://${host}/` : "", to: "http://localhost:3000/" });
-  renderRules();
+  retest(); renderRules();
   const inputs = document.querySelectorAll('.rule input[data-k="from"]'); inputs[inputs.length - 1]?.focus();
 };
-async function testRule() {
-  const url = $("#testUrl").value.trim(); if (!url) return;
+// The one place that decides what the test result shows: call after any change to R.edit or #testUrl.
+// Empty URL clears the result; otherwise it re-tests the current R.edit (debounced when delay > 0).
+function markHit() { document.querySelectorAll("#ruleList .rule").forEach((row, i) => row.classList.toggle("hit", i === R.hit)); }
+async function runTest(url, seq) {
   const d = await (await fetch("/api/rules/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, rules: R.edit }) })).json();
-  R.hit = d.rule ?? -1; renderRules();
+  if (seq !== R.testSeq) return; // a newer edit superseded this response
+  R.hit = d.rule ?? -1; markHit();
   $("#testOut").innerHTML = d.error ? `<span class="sE">${esc(d.error)}</span>` :
     d.rule >= 0 ? `<span style="color:var(--ok)">Regla ${d.rule + 1}</span> ⇒ ${esc(d.target)}` : `<span class="dim">${esc(d.note)}</span>`;
 }
-$("#testBtn").onclick = testRule;
-$("#testUrl").addEventListener("keydown", ev => { if (ev.key === "Enter") testRule(); });
+function retest(delay = 0) {
+  clearTimeout(R.testTimer);
+  const seq = R.testSeq = (R.testSeq || 0) + 1, url = $("#testUrl").value.trim();
+  R.hit = -1; markHit(); // never keep a highlight that belongs to the previous rules
+  if (!url) { $("#testOut").innerHTML = ""; return; }
+  if (!delay) return runTest(url, seq);
+  R.testTimer = setTimeout(() => runTest(url, seq), delay);
+}
+$("#testBtn").onclick = () => retest();
+$("#testUrl").addEventListener("keydown", ev => { if (ev.key === "Enter") retest(); });
 // Saves the edited rules; true when applied. On validation errors it shows them and focuses the first invalid field.
 async function saveRules() {
   const res = await fetch("/api/rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules: R.edit }) });
@@ -563,14 +574,14 @@ async function saveRules() {
   }
   R.saved = d.rules || []; R.edit = clone(R.saved); R.errors = [];
   updateBadges();
-  renderRules();
+  retest(); renderRules();
   if (d.saveError) { msg.className = "msg err"; msg.textContent = "Aplicadas, pero no se pudieron guardar en el archivo: " + d.saveError; }
   else { msg.className = "msg ok"; msg.textContent = `✓ Aplicadas y guardadas (${new Date().toLocaleTimeString()}). Recarga el sitio para verlas en acción.`; }
   return true;
 }
 $("#saveRules").onclick = saveRules;
 $("#mClose").onclick = closeRules;
-$("#mCancel").onclick = () => { R.edit = clone(R.saved); R.errors = []; R.hit = -1; renderRules(); $("#saveMsg").textContent = ""; };
+$("#mCancel").onclick = () => { R.edit = clone(R.saved); R.errors = []; retest(); renderRules(); $("#saveMsg").textContent = ""; };
 $("#modal").addEventListener("mousedown", ev => { if (ev.target.id === "modal") closeRules(); });
 $("#rulesBtn").onclick = () => openRules();
 function mapThis(e) {
@@ -588,9 +599,8 @@ function applyScope(scope) {
   if (scope === "path") { r.from = u.origin + u.pathname; r.to = toOrigin + u.pathname; }
   $("#scopeDesc").textContent = scope === "site" ? `todo ${u.host}, cualquier ruta` : scope === "dir" ? `todo lo que empiece con ${dir}` : `solo ${u.pathname} (cualquier query)`;
   document.querySelectorAll("#mapScope [data-scope]").forEach(b => b.classList.toggle("on", b.dataset.scope === scope));
-  R.errors = []; renderRules();
+  R.errors = []; retest(); renderRules();
   const t = document.querySelector('.rule input[data-k="to"]'); if (t) { t.focus(); t.setSelectionRange(0, toOrigin.length); }
-  testRule();
 }
 document.querySelectorAll("#mapScope [data-scope]").forEach(b => b.onclick = () => applyScope(b.dataset.scope));
 const C = { src: null, gqlObj: null };
