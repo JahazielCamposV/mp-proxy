@@ -170,7 +170,7 @@ func (ca *CA) reissue(permitted []string) error {
 	ca.cache = map[string]*tls.Certificate{}
 	ca.mu.Unlock()
 	if len(permitted) == 0 {
-		log.Printf("CA lista: %s (todos los sitios; solo el Chrome aislado confía en ella)", ca.certFile)
+		log.Printf("CA lista: %s (todos los sitios; puede firmar cualquiera: que solo confíen en ella el Chrome aislado o un emulador de desarrollo)", ca.certFile)
 	} else {
 		log.Printf("CA lista: %s (limitada a: %v)", ca.certFile, permitted)
 	}

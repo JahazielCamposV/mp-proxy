@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
@@ -35,6 +36,8 @@ type Proxy struct {
 	upstream  *url.URL
 	bypass    []string // domains that go direct even with a corporate proxy
 	insecure  bool
+
+	loopbackAlias string // see Options.LoopbackAlias
 }
 
 // Options are what New needs to build a Proxy.
@@ -49,6 +52,9 @@ type Options struct {
 	Upstream   *url.URL
 	Bypass     []string
 	Insecure   bool // accept invalid certificates from the servers
+	// LoopbackAlias is a destination host that means this machine (the Android emulator's 10.0.2.2):
+	// the proxy connects to 127.0.0.1, same port, and the inspector keeps the URL the app asked for.
+	LoopbackAlias string
 }
 
 // New builds a Proxy; its transport goes through Upstream when set.
@@ -56,12 +62,17 @@ func New(o Options) *Proxy {
 	p := &Proxy{
 		cfgPath: o.ConfigPath, proxyAddr: o.Addr, cfg: o.Config, ca: o.CA, store: o.Store,
 		bodyLimit: o.BodyLimit, uiURL: o.UIURL, upstream: o.Upstream, bypass: o.Bypass, insecure: o.Insecure,
+		loopbackAlias: o.LoopbackAlias,
 		transport: &http.Transport{
 			Proxy:               nil, // do not chain to another proxy
 			ForceAttemptHTTP2:   true,
 			MaxIdleConnsPerHost: 20,
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
+	}
+	dialer := &net.Dialer{}
+	p.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, p.dialAddr(addr))
 	}
 	if o.Upstream != nil {
 		p.transport.Proxy = p.upstreamFor
@@ -254,7 +265,7 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 func (p *Proxy) dialTunnel(host string) (net.Conn, error) {
 	if p.upstream == nil || p.direct(host) {
-		return net.DialTimeout("tcp", host, 10*time.Second)
+		return net.DialTimeout("tcp", p.dialAddr(host), 10*time.Second)
 	}
 	addr := p.upstream.Host
 	if !strings.Contains(addr, ":") {
@@ -289,6 +300,14 @@ func (p *Proxy) dialTunnel(host string) (net.Conn, error) {
 		return &bufferedConn{Conn: c, r: br}, nil
 	}
 	return c, nil
+}
+
+// dialAddr is where to connect for a destination "host:port": the loopback alias is this machine.
+func (p *Proxy) dialAddr(addr string) string {
+	if host, port, err := net.SplitHostPort(addr); err == nil && p.loopbackAlias != "" && host == p.loopbackAlias {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
 }
 
 type bufferedConn struct {
