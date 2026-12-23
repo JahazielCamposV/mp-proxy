@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -192,5 +194,81 @@ func TestForwardUpstreamErrorRecorded(t *testing.T) {
 	e, _ := p.store.Get(res.ID)
 	if rec.Code != http.StatusBadGateway || res.Status != http.StatusBadGateway || e.Error == "" || !e.Done {
 		t.Errorf("code=%d res=%+v entry=%+v", rec.Code, res, e)
+	}
+}
+
+func TestForwardMapLocalByOperation(t *testing.T) {
+	var got string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		io.WriteString(w, "original")
+	}))
+	defer up.Close()
+	dir := filepath.ToSlash(t.TempDir())
+	for name, body := range map[string]string{"user.json": `{"data":"user"}`, "cart.json": `{"data":"cart"}`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	from, file := up.URL+"/graphql", "file:///"+strings.TrimPrefix(dir, "/")
+	p := newTestProxy(t, config.Config{All: true, Rules: []config.Rule{
+		{From: from, To: file + "/user.json", Operation: "GetUser"},
+		{From: from, To: file + "/cart.json", Operation: "GetCart"},
+	}})
+
+	for op, want := range map[string]string{"GetUser": `{"data":"user"}`, "GetCart": `{"data":"cart"}`, "Other": "original"} {
+		got = ""
+		body := `{"query":"query ` + op + ` { a }"}`
+		req := httptest.NewRequest("POST", from, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		res := p.forward(rec, req, true, true)
+		if rec.Code != 200 || rec.Body.String() != want {
+			t.Errorf("%s: %d %q", op, rec.Code, rec.Body.String())
+		}
+		e, _ := p.store.Get(res.ID)
+		if op == "Other" {
+			if got != body || e.MappedURL != "" {
+				t.Errorf("unmatched operation: upstream got %q, mapped %q", got, e.MappedURL)
+			}
+			continue
+		}
+		if got != "" || !strings.HasPrefix(e.MappedURL, "file:///") || e.RespBody != want || e.ReqBody != body {
+			t.Errorf("%s: upstream %q entry %+v", op, got, e)
+		}
+		h := rec.Header()
+		if h.Get("Content-Type") != "application/json" || h.Get("Cache-Control") != "no-store" || h.Get("Content-Length") == "" {
+			t.Errorf("%s: headers %v", op, h)
+		}
+	}
+}
+
+func TestForwardMapLocalFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<p>hi</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "noext"), []byte("<html></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	to := "file:///" + strings.TrimPrefix(filepath.ToSlash(dir), "/") + "/*"
+	p := newTestProxy(t, config.Config{All: true, Rules: []config.Rule{{From: "http://a.test/*", To: to}}})
+
+	for path, want := range map[string]int{"/index.html": 200, "/noext": 200, "/missing.json": 404, "/index.html/x": 404, "/": 404} {
+		rec := httptest.NewRecorder()
+		p.forward(rec, httptest.NewRequest("DELETE", "http://a.test"+path, nil), true, true)
+		if rec.Code != want {
+			t.Errorf("%s: %d, want %d (%q)", path, rec.Code, want, rec.Body.String())
+		}
+		if want == 200 && !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+			t.Errorf("%s: content type %q", path, rec.Header().Get("Content-Type"))
+		}
+		if path == "/missing.json" && !strings.Contains(rec.Body.String(), "missing.json") {
+			t.Errorf("404 must name the file: %q", rec.Body.String())
+		}
+		if path == "/" && strings.Contains(rec.Body.String(), "noext") {
+			t.Error("a folder must not be listed")
+		}
 	}
 }

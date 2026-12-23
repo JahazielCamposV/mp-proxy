@@ -26,6 +26,14 @@ type CA struct {
 	key               *ecdsa.PrivateKey
 	mu                sync.Mutex
 	cache             map[string]*tls.Certificate
+	onReissue         func()
+}
+
+// OnReissue sets the function called every time the certificate is reissued from now on.
+func (ca *CA) OnReissue(fn func()) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	ca.onReissue = fn
 }
 
 // permittedDomains turns the filter into Name Constraints: the CA will only be able to sign for those domains.
@@ -105,7 +113,7 @@ func Open(certFile, keyFile string, permitted []string) (*CA, error) {
 	return ca, nil
 }
 
-// Constraints: with "all sites" the CA has no limit (only the isolated Chrome trusts it);
+// Constraints: with "all sites" the CA has no limit (so who trusts it matters);
 // with a list, only those domains; with an empty list, "invalid" (it signs nothing real).
 func Constraints(all bool, filter []string) []string {
 	if all {
@@ -168,11 +176,15 @@ func (ca *CA) reissue(permitted []string) error {
 	ca.mu.Lock()
 	ca.cert = cert
 	ca.cache = map[string]*tls.Certificate{}
+	onReissue := ca.onReissue
 	ca.mu.Unlock()
 	if len(permitted) == 0 {
-		log.Printf("CA lista: %s (todos los sitios; solo el Chrome aislado confía en ella)", ca.certFile)
+		log.Printf("CA lista: %s (todos los sitios: puede firmar cualquier dominio)", ca.certFile)
 	} else {
 		log.Printf("CA lista: %s (limitada a: %v)", ca.certFile, permitted)
+	}
+	if onReissue != nil {
+		onReissue() // outside the lock: it may call back into the CA
 	}
 	return nil
 }

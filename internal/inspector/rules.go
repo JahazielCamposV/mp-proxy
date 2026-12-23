@@ -12,6 +12,8 @@ import (
 type rulesPayload struct {
 	Rules []config.Rule `json:"rules"`
 	URL   string        `json:"url,omitempty"`
+	// Operation is only used by /api/rules/test: the GraphQL operation name to probe with.
+	Operation string `json:"operation,omitempty"`
 }
 
 func (s *server) registerRuleRoutes(mux *http.ServeMux) {
@@ -77,7 +79,11 @@ func (s *server) registerRuleRoutes(mux *http.ServeMux) {
 			writeJSON(w, map[string]any{"rule": -1, "note": "Ese host no está en el filtro: pasaría directo, sin interceptar."})
 			return
 		}
-		target, i := config.MatchRules(in.Rules, u)
+		var ops []string
+		if op := strings.TrimSpace(in.Operation); op != "" {
+			ops = []string{op}
+		}
+		target, i := config.MatchRules(in.Rules, u, ops)
 		if i < 0 {
 			writeJSON(w, map[string]any{"rule": -1, "note": "Ninguna regla activa coincide: iría al servidor original."})
 			return

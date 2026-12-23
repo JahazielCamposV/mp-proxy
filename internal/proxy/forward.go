@@ -49,9 +49,6 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, intercept, recor
 	target := r.URL
 	mapped := false
 	opts, _ := r.Context().Value(replayKey{}).(replayOpts)
-	if intercept && !opts.noMap {
-		target, mapped = p.MapURL(r.URL)
-	}
 
 	// Only the first bodyLimit bytes are read ahead for the inspector; a bigger body is streamed on.
 	var body io.Reader = r.Body
@@ -72,6 +69,20 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, intercept, recor
 		}
 	}
 	reqTrunc := streamed != nil
+	capped := prefix[:min(len(prefix), p.bodyLimit)]
+
+	// Mapping happens after reading the body: rules can be limited to a GraphQL operation.
+	var gql []graphql.Op
+	if record {
+		gql = graphql.Parse(r.Method, &orig, r.Header.Get("Content-Type"), capped)
+	}
+	if intercept && !opts.noMap {
+		var ops []string
+		for _, op := range gql {
+			ops = append(ops, op.Name)
+		}
+		target, mapped = p.MapURL(r.URL, ops)
+	}
 
 	out, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), body)
 	if err != nil {
@@ -114,16 +125,17 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, intercept, recor
 		if mapped {
 			e.MappedURL = target.String()
 		}
-		capped := prefix
-		if len(capped) > p.bodyLimit {
-			capped = capped[:p.bodyLimit]
-		}
 		e.ReqBody, e.ReqBinary = capture.TextBody(capped, r.Header.Get("Content-Type"), reqTrunc)
-		e.GQL = graphql.Parse(r.Method, &orig, r.Header.Get("Content-Type"), capped)
+		e.GQL = gql
 		p.store.Add(e)
 	}
 
-	resp, err := p.transport.RoundTrip(out)
+	var resp *http.Response
+	if target.Scheme == "file" {
+		resp, err = localResponse(target.Path)
+	} else {
+		resp, err = p.transport.RoundTrip(out)
+	}
 	if err != nil {
 		var id int64
 		if e != nil {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds trust the mapproxy CA: copy mapproxy-ca.crt to res/raw/mapproxy_ca.crt. -->
+<network-security-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="@raw/mapproxy_ca" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

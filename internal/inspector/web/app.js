@@ -412,7 +412,9 @@ async function loadRules() {
   return d;
 }
 const clone = x => JSON.parse(JSON.stringify(x));
-const isDirty = () => JSON.stringify(R.edit) !== JSON.stringify(R.saved);
+// Fixed key order: clearing and retyping a field must not look like a change.
+const ruleKeys = x => JSON.stringify(x, ["from", "to", "operation", "disabled"]);
+const isDirty = () => ruleKeys(R.edit) !== ruleKeys(R.saved);
 async function openRules(prefill) {
   await loadRules();
   R.edit = clone(R.saved); R.errors = []; R.hit = -1;
@@ -420,6 +422,8 @@ async function openRules(prefill) {
   $("#rulesHint").innerHTML =
     `Gana la primera regla activa que coincida, así que pon las más específicas arriba.<br>` +
     `Con <code>*</code> al final se conserva el resto del path y del query: <code>https://sitio.com/api/*</code> → <code>http://localhost:8080/api/*</code>. Sin <code>*</code> la coincidencia es exacta (el query se agrega solo).<br>` +
+    `Para responder con un archivo local usa <code>file:///ruta/mock.json</code>, o <code>file:///ruta/mocks/*</code> para una carpeta.<br>` +
+    `Con <b>Operación GraphQL</b> (nombre exacto) la regla solo aplica a esa operación; vacía aplica a cualquiera.<br>` +
     `Al guardar con <b>Guardar y aplicar</b> entran en efecto al instante y se escriben en <code>${esc(R.path)}</code>.`;
   renderSites();
   $("#saveMsg").textContent = ""; $("#saveMsg").className = "msg";
@@ -427,8 +431,9 @@ async function openRules(prefill) {
   if (prefill) {
     R.edit.unshift(prefill.rule);
     $("#testUrl").value = prefill.url;
+    $("#testOp").value = prefill.rule.operation || "";
     R.scopeUrl = new URL(prefill.url);
-    applyScope("site");
+    applyScope(prefill.rule.operation ? "path" : "site");
   } else retest();
   renderRules();
   $("#modal").classList.add("on");
@@ -504,7 +509,8 @@ function renderRules() {
     `<input type="checkbox" data-k="on" ${r.disabled ? "" : "checked"} title="Activa">` +
     `<input type="text" data-k="from" value="${esc(r.from)}" placeholder="https://www.sitio.com/api/*" spellcheck="false">` +
     `<span class="arrow">→</span>` +
-    `<input type="text" data-k="to" value="${esc(r.to)}" placeholder="http://localhost:8080/api/*" spellcheck="false">` +
+    `<input type="text" data-k="to" value="${esc(r.to)}" placeholder="http://localhost:8080/api/* o file:///ruta/mock.json" spellcheck="false">` +
+    `<input type="text" data-k="operation" value="${esc(r.operation)}" placeholder="Operación (opcional)" aria-label="Operación GraphQL de la regla ${i + 1}" spellcheck="false">` +
     `<span class="act"><button data-a="up" title="Subir" aria-label="Subir regla ${i + 1}">↑</button> <button data-a="down" title="Bajar" aria-label="Bajar regla ${i + 1}">↓</button> <button data-a="del" title="Borrar" aria-label="Borrar regla ${i + 1}">✕</button></span>` +
     (R.errors[i] ? `<div class="err">${esc(R.errors[i])}</div>` : "") + `</div>`).join("");
   $("#ruleCols").style.display = R.edit.length ? "grid" : "none";
@@ -519,6 +525,7 @@ $("#ruleList").addEventListener("input", ev => {
   const row = ev.target.closest(".rule"); if (!row) return;
   const r = R.edit[+row.dataset.i], k = ev.target.dataset.k;
   if (k === "on") { r.disabled = !ev.target.checked; if (!r.disabled) delete r.disabled; row.classList.toggle("off", !!r.disabled); }
+  else if (k === "operation" && !ev.target.value) delete r.operation;
   else r[k] = ev.target.value;
   syncDirty();
   retest(k === "on" ? 0 : 300); // text input: no re-render (keeps focus and caret) and debounced
@@ -541,7 +548,7 @@ $("#addRule").onclick = () => {
 // Empty URL clears the result; otherwise it re-tests the current R.edit (debounced when delay > 0).
 function markHit() { document.querySelectorAll("#ruleList .rule").forEach((row, i) => row.classList.toggle("hit", i === R.hit)); }
 async function runTest(url, seq) {
-  const d = await (await fetch("/api/rules/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, rules: R.edit }) })).json();
+  const d = await (await fetch("/api/rules/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, operation: $("#testOp").value.trim(), rules: R.edit }) })).json();
   if (seq !== R.testSeq) return; // a newer edit superseded this response
   R.hit = d.rule ?? -1; markHit();
   $("#testOut").innerHTML = d.error ? `<span class="sE">${esc(d.error)}</span>` :
@@ -556,7 +563,7 @@ function retest(delay = 0) {
   R.testTimer = setTimeout(() => runTest(url, seq), delay);
 }
 $("#testBtn").onclick = () => retest();
-$("#testUrl").addEventListener("keydown", ev => { if (ev.key === "Enter") retest(); });
+for (const id of ["#testUrl", "#testOp"]) $(id).addEventListener("keydown", ev => { if (ev.key === "Enter") retest(); });
 // Saves the edited rules; true when applied. On validation errors it shows them and focuses the first invalid field.
 async function saveRules() {
   const res = await fetch("/api/rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules: R.edit }) });
@@ -585,22 +592,26 @@ $("#mCancel").onclick = () => { R.edit = clone(R.saved); R.errors = []; retest()
 $("#modal").addEventListener("mousedown", ev => { if (ev.target.id === "modal") closeRules(); });
 $("#rulesBtn").onclick = () => openRules();
 function mapThis(e) {
-  openRules({ url: e.url, rule: { from: "", to: "http://localhost:3000/*" } });
+  const rule = { from: "", to: "http://localhost:3000/*" };
+  if (e.gql?.length === 1 && e.gql[0].name) rule.operation = e.gql[0].name;
+  openRules({ url: e.url, rule });
 }
 // applyScope rewrites the new rule (the first one) according to the scope, keeping the target host you already typed.
 function applyScope(scope) {
   const u = R.scopeUrl; if (!u || !R.edit.length) return;
   const r = R.edit[0];
+  const local = r.to.startsWith("file:") ? r.to : ""; // a file target is kept as typed
   let toOrigin = "http://localhost:3000";
   try { const t = new URL(r.to.replace(/\*$/, "")); toOrigin = t.origin; } catch {}
   const dir = u.pathname.replace(/[^/]*$/, "");
   if (scope === "site") { r.from = u.origin + "/*"; r.to = toOrigin + "/*"; }
   if (scope === "dir") { r.from = u.origin + dir + "*"; r.to = toOrigin + dir + "*"; }
   if (scope === "path") { r.from = u.origin + u.pathname; r.to = toOrigin + u.pathname; }
+  if (local) r.to = local;
   $("#scopeDesc").textContent = scope === "site" ? `todo ${u.host}, cualquier ruta` : scope === "dir" ? `todo lo que empiece con ${dir}` : `solo ${u.pathname} (cualquier query)`;
   document.querySelectorAll("#mapScope [data-scope]").forEach(b => b.classList.toggle("on", b.dataset.scope === scope));
   R.errors = []; retest(); renderRules();
-  const t = document.querySelector('.rule input[data-k="to"]'); if (t) { t.focus(); t.setSelectionRange(0, toOrigin.length); }
+  const t = document.querySelector('.rule input[data-k="to"]'); if (t) { t.focus(); if (!local) t.setSelectionRange(0, toOrigin.length); }
 }
 document.querySelectorAll("#mapScope [data-scope]").forEach(b => b.onclick = () => applyScope(b.dataset.scope));
 const C = { src: null, gqlObj: null };

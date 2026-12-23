@@ -93,8 +93,10 @@ Todo vive en memoria: 5000 peticiones y 5 MB por body (ajusta con `-max` y `-bod
 
 ## Route mapping desde el inspector
 - **Reglas** (arriba a la derecha): agrega, edita, activa o desactiva, reordena y borra reglas.
+- **Map Local**: un destino `file:///ruta/mock.json` responde con ese archivo en lugar de ir al servidor (ver `rules.json`).
+- **Operación GraphQL** (opcional): limita la regla a las peticiones de esa operación, así varias reglas sobre `/graphql` responden distinto. Al usar **Mapear…** sobre una petición con una sola operación, se prellena.
 - **Mapear…** en el detalle de una petición: eliges el alcance (**Todo el sitio**, que es el default, **Esta carpeta** o **Solo esta ruta**) y escribes el destino.
-- **Probar**: pegas una URL y ves qué regla aplica y a dónde iría, antes de guardar.
+- **Probar**: pegas una URL (y, si quieres, una operación GraphQL) y ves qué regla aplica y a dónde iría, antes de guardar.
 - **Guardar y aplicar**: entra en efecto al instante, sin reiniciar, y se guarda en el archivo de config.
 - **Sitios**: agrega o quita dominios en caliente (`qa.sitio.com`, `*.sitio.com` o pegando una URL). La CA se reemite con la misma llave, así que el Chrome aislado la sigue aceptando. Si un sitio ya estaba abierto, recarga la pestaña.
 
@@ -116,6 +118,7 @@ Todo vive en memoria: 5000 peticiones y 5 MB por body (ajusta con `-max` y `-bod
 - `-config`  archivo de reglas (default `rules.json`)
 - `-chrome`  abre el Chrome aislado
 - `-open`    URL a abrir en ese Chrome
+- `-android` configura el proxy y una CA temporal en el emulador Android encendido; los quita al salir (ver "Emulador Android")
 - `-max`     peticiones que se guardan en memoria (default `5000`, mínimo 1)
 - `-body-mb` MB máximos que se guardan por body (default `5`, 0 no guarda bodies). Un body más grande se reenvía completo, pero el inspector solo guarda el inicio.
 - `-upstream-proxy`, `-upstream-bypass`, `-insecure-upstream`: ver "Red corporativa". `-upstream-proxy` solo acepta `http://`.
@@ -129,16 +132,62 @@ Todo vive en memoria: 5000 peticiones y 5 MB por body (ajusta con `-max` y `-bod
 - `rules`: reglas de mapeo, `from` → `to`. Un `*` al final copia el resto del path y del query string. Ejemplo:
       { "from": "https://www.example.com/api/*", "to": "http://localhost:8080/api/*" }
 
+- Map Local: `to` también puede ser un archivo o una carpeta del disco, con ruta absoluta (en Windows, `file:///C:/mocks/a.json`).
+  - `file:///ruta/mock.json`: siempre responde ese archivo, aunque `from` termine en `*`.
+  - `file:///ruta/mocks/*`: agrega a la carpeta el resto del path de la petición (sin query). No se puede salir de la carpeta con `..`.
+  - El `Content-Type` sale de la extensión (o del contenido). Si el archivo no existe o es una carpeta, responde 404. No aplica a WebSockets.
+- `operation` (opcional): nombre exacto de la operación GraphQL. La regla solo coincide si la petición tiene al menos una operación y todas se llaman así. Ejemplo:
+
+      { "from": "https://api.example.com/graphql", "to": "file:///ruta/mocks/usuario.json", "operation": "GetUser" }
+
 ## La CA
 Los archivos de la CA se crean en el directorio desde el que ejecutas mapproxy: arráncalo siempre desde el mismo directorio para reutilizar la CA.
 La primera vez se generan `mapproxy-ca.crt` y `mapproxy-ca.key`. En modo "todos los sitios" la CA puede firmar
-cualquier dominio, pero solo el Chrome aislado confía en ella: no la instales en el sistema en ese modo.
+cualquier dominio, pero solo confían en ella el Chrome aislado y, con `-android`, las apps del emulador: no la instales en el sistema en ese modo.
 En modo lista, la CA lleva Name Constraints y solo puede firmar para esos dominios.
 No subas `mapproxy-ca.key` a Git. El HAR exportado incluye cookies y tokens: trátalo como secreto.
 
 ## Limitaciones
 Los WebSockets seguros (`wss://`) funcionan en hosts interceptados. No se soporta `ws://` (sin TLS) por la ruta del proxy HTTP: se quita la cabecera `Upgrade`, así que el handshake no se completa.
 Hacia el navegador usa HTTP/1.1 (hacia el servidor, HTTP/2).
+
+- Una regla con `operation` no coincide con un lote que mezcle operaciones distintas.
+- Si el body de la petición supera `-body-mb`, no se detecta la operación y las reglas con `operation` no aplican.
+- Los mocks cuyo archivo existe siempre responden 200 y no añaden cabeceras CORS.
+
+## Emulador Android
+El tráfico de la app es HTTPS, así que para verlo hace falta que la app confíe en la CA de mapproxy. `-android` la instala temporalmente en el emulador: no se modifica la app ni se crea nada en su proyecto, así que no hay nada que se pueda subir en un commit.
+
+    ./mapproxy -android
+
+Configura el proxy del emulador encendido (`10.0.2.2:puerto`) e instala la CA. Con Ctrl+C deshace ambas cosas. Las apps ya abiertas reciben la CA al instante, pero conviene reiniciarlas si ya habían fallado una conexión. Con varios emuladores, indica cuál con `ANDROID_SERIAL=emulator-5554 ./mapproxy -android`.
+
+- Requisitos: emulador con imagen "Google APIs" (no "Google Play", que no permite root), Android 7 a 17, incluidas apps con targetSdk 37.
+- En Android 16+ oculta la lista de Certificate Transparency durante la sesión; con Ctrl+C vuelve.
+- Si tu emulador es de Google Play, crea el mismo dispositivo con imagen "Google APIs" en el Device Manager de Android Studio.
+- Usa el modo lista (`"all": false` con los dominios de tu API, en `rules.json` o en **Sitios**): mientras dura, **todas** las apps del emulador confían en la CA (y en Android 16+ ninguna verifica Certificate Transparency).
+- La CA vive en memoria: se quita con Ctrl+C o al reiniciar el emulador. Si cambias la lista de sitios se reinstala sola; reinicia la app.
+- `adb` queda en modo root hasta reiniciar el emulador, y al activarlo se cortan las conexiones adb abiertas (`adb reverse`, depurador).
+- Si el proceso muere sin restaurar: `adb shell settings put global http_proxy :0`, y reinicia el emulador para quitar la CA.
+
+### Alternativa: emuladores con Google Play
+Aquí `-android` solo configura el proxy (avisa que no instaló la CA), y la CA va dentro del build debug de la app.
+
+1. Usa el modo lista, para que la CA solo pueda firmar los dominios de tu API. Si cambias la lista, la CA se reemite: vuelve a copiarla y recompila la app.
+2. En el proyecto de la app:
+   - copia `mapproxy-ca.crt` a `app/src/debug/res/raw/mapproxy_ca.crt`;
+   - copia `example/android/network_security_config.xml` a `app/src/debug/res/xml/network_security_config.xml`;
+   - en `app/src/debug/AndroidManifest.xml` declara `<application android:networkSecurityConfig="@xml/network_security_config" />`.
+
+   Si la app ya tiene un `network_security_config`, agrega solo el bloque `debug-overrides` al suyo. No subas la CA a Git.
+3. Ejecuta `./mapproxy -android`.
+
+Limitaciones:
+- El pinning en código (`CertificatePinner` de OkHttp) hay que desactivarlo en debug.
+- Si la app no confía en la CA, puede fallar y luego conectarse directo sin pasar por el proxy, así que no aparece en el inspector.
+- Flutter suele ignorar el proxy del sistema.
+- gRPC no funciona: el proxy habla HTTP/1.1 con el cliente.
+- No ejecutes apps no confiables en el emulador: pueden alcanzar el inspector (y con reglas `file:///`, leer archivos de tu máquina).
 
 ## Estructura
 - `cmd/mapproxy`: flags, validación y arranque.
@@ -149,6 +198,7 @@ Hacia el navegador usa HTTP/1.1 (hacia el servidor, HTTP/2).
 - `internal/proxy`: el proxy (HTTP, CONNECT, túneles, WebSockets), la config en vivo y el reenvío con captura.
 - `internal/inspector`: la API HTTP del inspector y la interfaz web (`web/`: `index.html`, `app.js`, `style.css`).
 - `internal/browser`: el Chrome aislado y el hash SPKI de la CA.
+- `internal/android`: configura el proxy y la CA temporal del emulador con `adb`, y los retira.
 
 ## Licencia
 MIT. Consulta el archivo [LICENSE](LICENSE).

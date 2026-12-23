@@ -7,14 +7,17 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
 type Rule struct {
 	From     string `json:"from"` // e.g. "https://api.example.com/v1/*"
-	To       string `json:"to"`   // e.g. "http://localhost:8080/v1/*"
+	To       string `json:"to"`   // e.g. "http://localhost:8080/v1/*" or "file:///mocks/*"
 	Disabled bool   `json:"disabled,omitempty"`
+	// Operation is the exact GraphQL operation name the rule is limited to; empty matches any request.
+	Operation string `json:"operation,omitempty"`
 }
 
 type Config struct {
@@ -139,28 +142,64 @@ func (c Config) Intercepts(host string) bool {
 }
 
 // MapURL applies the first enabled rule that matches. A trailing "*" in From captures the rest of the path.
-func (c Config) MapURL(u *url.URL) (*url.URL, bool) {
-	nu, i := MatchRules(c.Rules, u)
+// ops are the names of the GraphQL operations of the request (nil if it is not GraphQL).
+func (c Config) MapURL(u *url.URL, ops []string) (*url.URL, bool) {
+	nu, i := MatchRules(c.Rules, u, ops)
 	return nu, i >= 0
 }
 
-func MatchRules(rules []Rule, u *url.URL) (*url.URL, int) {
+// onlyOperation requires every operation to be the wanted one, so a single mock never answers a mixed batch.
+func onlyOperation(want string, ops []string) bool {
+	for _, op := range ops {
+		if op != want {
+			return false
+		}
+	}
+	return len(ops) > 0
+}
+
+// localPath appends the rest of the request path to the base folder of a "file://.../*" rule.
+// The rest is decoded first and then cleaned as absolute, so ".." (also as %2e%2e) never leaves base.
+func localPath(base string, u *url.URL, prefix string) string {
+	rest, ok := strings.CutPrefix(u.Scheme+"://"+u.Host+u.EscapedPath(), prefix)
+	if !ok {
+		rest = ""
+	}
+	if dec, err := url.PathUnescape(rest); err == nil {
+		rest = dec
+	}
+	return strings.TrimSuffix(base, "/") + path.Clean("/"+filepath.ToSlash(rest))
+}
+
+func MatchRules(rules []Rule, u *url.URL, ops []string) (*url.URL, int) {
 	full := u.Scheme + "://" + u.Host + u.RequestURI()
 	for i, r := range rules {
-		if r.Disabled {
+		if r.Disabled || r.Operation != "" && !onlyOperation(r.Operation, ops) {
 			continue
 		}
-		var target string
-		if strings.HasSuffix(r.From, "*") {
-			prefix := strings.TrimSuffix(r.From, "*")
+		prefix, wildcard := strings.CutSuffix(r.From, "*")
+		if wildcard {
 			if !strings.HasPrefix(full, prefix) {
 				continue
 			}
-			target = strings.TrimSuffix(r.To, "*") + strings.TrimPrefix(full, prefix)
-		} else {
-			if full != r.From && u.Scheme+"://"+u.Host+u.Path != r.From {
+		} else if full != r.From && u.Scheme+"://"+u.Host+u.Path != r.From {
+			continue
+		}
+		if file, ok := strings.CutPrefix(r.To, "file://"); ok {
+			// rules.json is not validated on load: a relative path would let the request pick any file.
+			if !strings.HasPrefix(file, "/") {
+				log.Printf("regla inválida %q: file:// necesita una ruta absoluta", r.To)
 				continue
 			}
+			if base, star := strings.CutSuffix(file, "*"); star {
+				file = localPath(base, u, prefix)
+			}
+			return &url.URL{Scheme: "file", Path: file}, i
+		}
+		var target string
+		if wildcard {
+			target = strings.TrimSuffix(r.To, "*") + strings.TrimPrefix(full, prefix)
+		} else {
 			target = r.To
 			if u.RawQuery != "" && !strings.Contains(r.To, "?") {
 				target += "?" + u.RawQuery

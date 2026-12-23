@@ -78,7 +78,7 @@
       </div>
       <div class="sect">
         <div class="shead"><h5>Reglas de mapeo</h5><span class="tag warn">Requiere Guardar y aplicar</span><span id="dirty" class="dirty"></span><span class="grow"></span><span class="msg" id="saveMsg"></span><button id="mCancel" class="small">Descartar cambios</button><button id="saveRules" class="small primary">Guardar y aplicar</button></div>
-        <p class="hint">Cuando la URL de una petición coincida con una regla, el proxy la envía al destino que indiques, por ejemplo tu localhost. Solo aplica a los sitios interceptados.</p>
+        <p class="hint">Cuando la URL de una petición coincida con una regla, el proxy la envía al destino que indiques (por ejemplo tu localhost) o responde con un archivo local (<code>file:///</code>). Solo aplica a los sitios interceptados.</p>
         <details class="how"><summary>¿Cómo funcionan?</summary><p class="hint" id="rulesHint" style="margin-top:8px"></p></details>
         <div id="mapScope" style="display:none">
           <span class="dim" style="font-size:12px;margin-right:6px">Alcance de la regla nueva:</span>
@@ -87,12 +87,12 @@
           <button class="small" data-scope="path">Solo esta ruta</button>
           <span id="scopeDesc" class="dim" style="font-size:12px;margin-left:8px"></span>
         </div>
-        <div class="rulecols" id="ruleCols"><span></span><span>Activa</span><span>Cuando la URL sea…</span><span></span><span>Enviarla a…</span><span></span></div>
+        <div class="rulecols" id="ruleCols"><span></span><span>Activa</span><span>Cuando la URL sea…</span><span></span><span>Enviarla a…</span><span>Operación GraphQL</span><span></span></div>
         <div id="ruleList"></div>
         <button id="addRule" class="small" style="margin-top:10px">+ Agregar regla</button>
         <div class="tester">
           <div class="hint" style="margin:0 0 6px">Probar una URL con las reglas del editor (aunque no estén guardadas):</div>
-          <div class="row"><input type="text" id="testUrl" placeholder="https://www.sitio.com/api/productos?page=1"><button id="testBtn" class="small">Probar</button></div>
+          <div class="row"><input type="text" id="testUrl" placeholder="https://www.sitio.com/api/productos?page=1"><input type="text" id="testOp" spellcheck="false" placeholder="Operación (opcional)" aria-label="Operación GraphQL a probar"><button id="testBtn" class="small">Probar</button></div>
           <div id="testOut"></div>
         </div>
       </div>

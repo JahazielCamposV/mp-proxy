@@ -274,3 +274,19 @@ func TestRestrictReissuesOnlyWhenConstraintsChange(t *testing.T) {
 		t.Error("different constraints must reissue and drop the cache")
 	}
 }
+
+func TestOnReissue(t *testing.T) {
+	certFile, keyFile := caPaths(t)
+	ca, err := Open(certFile, keyFile, []string{"a.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	ca.OnReissue(func() { got = ca.Cert().PermittedDNSDomains }) // Cert locks: the callback must run unlocked
+	if err := ca.Restrict([]string{"a.com"}); err != nil || got != nil {
+		t.Fatalf("no reissue, no callback: %v %v", got, err)
+	}
+	if err := ca.Restrict([]string{"b.com"}); err != nil || !reflect.DeepEqual(got, []string{"b.com"}) {
+		t.Errorf("callback after reissue: %v %v", got, err)
+	}
+}

@@ -49,6 +49,10 @@ func TestValidateRule(t *testing.T) {
 		{"to wildcard without from wildcard", Rule{From: "https://sitio.com/a", To: "http://x/*"}, "destino termina"},
 		{"from is not a URL", Rule{From: "sitio.com/a", To: "http://x/"}, "URL completa"},
 		{"to is not a URL", Rule{From: "https://sitio.com/a", To: "localhost:8080"}, "URL completa"},
+		{"file", Rule{From: "https://sitio.com/a", To: "file:///mocks/a.json"}, ""},
+		{"file folder", Rule{From: "https://sitio.com/a/*", To: "file:///mocks/*"}, ""},
+		{"file relative", Rule{From: "https://sitio.com/a", To: "file://mocks/a.json"}, "destino"},
+		{"file wildcard without slash", Rule{From: "https://sitio.com/a/*", To: "file:///mocks*"}, "destino"},
 		{"host not intercepted", Rule{From: "https://excluded.com/a", To: "http://x/"}, "no se está interceptando"},
 	}
 	for _, tc := range cases {

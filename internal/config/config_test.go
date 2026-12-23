@@ -152,7 +152,7 @@ func TestMatchRules(t *testing.T) {
 		{"https://b.com/none", "https://b.com/none", -1},
 	}
 	for _, tc := range cases {
-		got, idx := MatchRules(rules, mustURL(t, tc.in))
+		got, idx := MatchRules(rules, mustURL(t, tc.in), nil)
 		if idx != tc.wantIdx || got.String() != tc.want {
 			t.Errorf("%s -> %s [%d], want %s [%d]", tc.in, got, idx, tc.want, tc.wantIdx)
 		}
@@ -164,8 +164,59 @@ func TestMatchRulesFirstMatchWins(t *testing.T) {
 		{From: "https://a.com/*", To: "http://first/*"},
 		{From: "https://a.com/*", To: "http://second/*"},
 	}
-	got, idx := MatchRules(rules, mustURL(t, "https://a.com/z"))
+	got, idx := MatchRules(rules, mustURL(t, "https://a.com/z"), nil)
 	if idx != 0 || got.String() != "http://first/z" {
 		t.Fatalf("got %s [%d]", got, idx)
+	}
+}
+
+func TestMatchRulesOperation(t *testing.T) {
+	rules := []Rule{
+		{From: "https://a.com/graphql", To: "http://one/", Operation: "GetUser"},
+		{From: "https://a.com/graphql", To: "http://two/", Operation: "GetUser"},
+		{From: "https://a.com/graphql", To: "http://cart/", Operation: "GetCart"},
+		{From: "https://a.com/graphql", To: "http://any/"},
+	}
+	cases := []struct {
+		name string
+		ops  []string
+		idx  int
+	}{
+		{"first rule wins", []string{"GetUser"}, 0},
+		{"other operation", []string{"GetCart"}, 2},
+		{"batch of the same operation", []string{"GetUser", "GetUser"}, 0},
+		{"mixed batch", []string{"GetUser", "GetCart"}, 3},
+		{"exact name", []string{"getuser"}, 3},
+		{"not graphql", nil, 3},
+	}
+	for _, tc := range cases {
+		if _, idx := MatchRules(rules, mustURL(t, "https://a.com/graphql"), tc.ops); idx != tc.idx {
+			t.Errorf("%s: rule %d, want %d", tc.name, idx, tc.idx)
+		}
+	}
+}
+
+func TestMatchRulesFile(t *testing.T) {
+	rules := []Rule{
+		{From: "https://a.com/one/*", To: "file:///mocks/one.json"},
+		{From: "https://a.com/dir/*", To: "file:///mocks/dir/*"},
+		{From: "https://a.com/rel/*", To: "file://*"},
+	}
+	cases := map[string]string{
+		"https://a.com/one/x/y?q=1":                  "/mocks/one.json",
+		"https://a.com/dir/u/a%20b.json?q=1":         "/mocks/dir/u/a b.json",
+		"https://a.com/dir/../../etc/passwd":         "/mocks/dir/etc/passwd",
+		"https://a.com/dir/%2e%2e/%2E%2E/etc/passwd": "/mocks/dir/etc/passwd",
+		"https://a.com/dir/..%2f..%2fetc%2fpasswd":   "/mocks/dir/etc/passwd",
+		"https://a.com/dir/x/..":                     "/mocks/dir/",
+	}
+	for in, want := range cases {
+		got, idx := MatchRules(rules, mustURL(t, in), nil)
+		if idx < 0 || got.Scheme != "file" || got.Path != want {
+			t.Errorf("%s -> %s [%d], want file %s", in, got.Path, idx, want)
+		}
+	}
+	if _, idx := MatchRules(rules, mustURL(t, "https://a.com/rel/etc/passwd"), nil); idx != -1 {
+		t.Error("a relative file:// target must be ignored")
 	}
 }

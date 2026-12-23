@@ -17,10 +17,10 @@ func (p *Proxy) Intercepts(host string) bool {
 }
 
 // MapURL applies the current rules (they can change at any time from the inspector).
-func (p *Proxy) MapURL(u *url.URL) (*url.URL, bool) {
+func (p *Proxy) MapURL(u *url.URL, ops []string) (*url.URL, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.cfg.MapURL(u)
+	return p.cfg.MapURL(u, ops)
 }
 
 // Sites returns a copy of what is intercepted.
@@ -72,6 +72,7 @@ func (p *Proxy) SetRules(rules []config.Rule) error {
 	for i := range rules {
 		rules[i].From = strings.TrimSpace(rules[i].From)
 		rules[i].To = strings.TrimSpace(rules[i].To)
+		rules[i].Operation = strings.TrimSpace(rules[i].Operation)
 	}
 	p.cfgMu.Lock()
 	defer p.cfgMu.Unlock()

@@ -43,9 +43,18 @@ func ValidateRule(r Rule, intercepts func(host string) bool) string {
 	if !intercepts(fu.Host) {
 		return fmt.Sprintf("%s no se está interceptando (revisa Sitios y exclusiones arriba), así que la regla nunca se aplicaría.", fu.Hostname())
 	}
+	if file, ok := strings.CutPrefix(to, "file://"); ok {
+		if !strings.HasPrefix(file, "/") {
+			return "El destino file:// necesita una ruta absoluta, ej. file:///ruta/mock.json"
+		}
+		if strings.HasSuffix(file, "*") && !strings.HasSuffix(file, "/*") {
+			return "Un destino file:// con * debe terminar en /*, ej. file:///ruta/mocks/*"
+		}
+		return ""
+	}
 	tu, err := url.Parse(strings.TrimSuffix(to, "*"))
 	if err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Host == "" {
-		return "El destino debe ser una URL completa, ej. http://localhost:8080/api/*"
+		return "El destino debe ser una URL completa (ej. http://localhost:8080/api/*) o un archivo (ej. file:///ruta/mock.json)"
 	}
 	return ""
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -331,7 +332,7 @@ func isWebSocket(r *http.Request) bool {
 
 func (p *Proxy) websocket(client net.Conn, clientBr *bufio.Reader, req *http.Request) {
 	start := time.Now()
-	target, mapped := p.MapURL(req.URL)
+	target, mapped := p.MapURL(req.URL, nil)
 	e := &capture.Entry{
 		Start: start, Method: req.Method, URL: req.URL.String(), Host: req.URL.Host, Path: req.URL.RequestURI(),
 		ReqHeaders: req.Header.Clone(), ContentType: "websocket",
@@ -344,6 +345,10 @@ func (p *Proxy) websocket(client net.Conn, clientBr *bufio.Reader, req *http.Req
 		p.store.Update(e, func() { e.Error, e.Done, e.DurationMs = err.Error(), true, time.Since(start).Milliseconds() })
 		client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
 		log.Printf("✗ WS %s -> %v", req.URL, err)
+	}
+	if target.Scheme == "file" {
+		fail(errors.New("una regla apunta este WebSocket a un archivo: Map Local no soporta WebSockets"))
+		return
 	}
 
 	addr := target.Host
