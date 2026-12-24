@@ -63,7 +63,7 @@ func connectAndroid(port int, all bool, authority *ca.CA) {
 	go func() {
 		<-sig
 		if err := emu.Restore(); err != nil {
-			log.Fatalf("android: no pude restaurar el emulador: %v\nhazlo a mano: adb shell settings put global http_proxy :0 (reiniciar el emulador quita la CA)", err)
+			log.Fatalf("android: no pude restaurar el emulador: %v\nhazlo a mano: adb shell settings put global http_proxy :0; reiniciar el emulador quita la CA de sistema y la de usuario se quita con la próxima ejecución de -android o en Ajustes > Credenciales de confianza", err)
 		}
 		os.Exit(0)
 	}()
@@ -82,7 +82,7 @@ func connectAndroid(port int, all bool, authority *ca.CA) {
 		log.Printf("AVISO: no instalé la CA en el emulador: %v; la app necesita el método alternativo del README (\"Emulador Android\")", err)
 		return
 	}
-	log.Printf("CA temporal instalada en el emulador (se quita con Ctrl+C o al reiniciarlo); si la app ya había fallado una conexión, reiníciala")
+	log.Printf("CA instalada en el emulador, de sistema y de usuario (para Chrome); se quita con Ctrl+C. Si la app ya había fallado una conexión, reiníciala")
 	if all {
 		log.Printf("AVISO: interceptando todos los sitios, todas las apps del emulador confían en una CA que puede firmar cualquier dominio; conviene el modo lista")
 	}

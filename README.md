@@ -164,11 +164,12 @@ Configura el proxy del emulador encendido (`10.0.2.2:puerto`) e instala la CA. C
 
 - Requisitos: emulador con imagen "Google APIs" (no "Google Play", que no permite root), Android 7 a 17, incluidas apps con targetSdk 37.
 - En Android 16+ oculta la lista de Certificate Transparency durante la sesión; con Ctrl+C vuelve.
+- Chrome y las pestañas de Chrome que abren las apps (por ejemplo, para el login) solo confían en CAs de usuario, así que la CA también se agrega como certificado de usuario (Ajustes > Credenciales de confianza > Usuario) y se quita con Ctrl+C. Si ya tenías ahí una CA de mapproxy instalada a mano, se reemplaza durante la sesión y vuelve al salir. Si Chrome ya estaba abierto y falla, ciérralo y vuelve a abrirlo.
 - Si tu emulador es de Google Play, crea el mismo dispositivo con imagen "Google APIs" en el Device Manager de Android Studio.
 - Usa el modo lista (`"all": false` con los dominios de tu API, en `rules.json` o en **Sitios**): mientras dura, **todas** las apps del emulador confían en la CA (y en Android 16+ ninguna verifica Certificate Transparency).
-- La CA vive en memoria: se quita con Ctrl+C o al reiniciar el emulador. Si cambias la lista de sitios se reinstala sola; reinicia la app.
+- La CA de sistema vive en memoria (se quita con Ctrl+C o al reiniciar el emulador); la de usuario se guarda en el disco del emulador y se quita con Ctrl+C. Si cambias la lista de sitios se reinstala sola; reinicia la app.
 - `adb` queda en modo root hasta reiniciar el emulador, y al activarlo se cortan las conexiones adb abiertas (`adb reverse`, depurador).
-- Si el proceso muere sin restaurar: `adb shell settings put global http_proxy :0`, y reinicia el emulador para quitar la CA.
+- Si el proceso muere sin restaurar: `adb shell settings put global http_proxy :0` y reinicia el emulador para quitar la CA de sistema. La de usuario se queda hasta la siguiente ejecución de `-android` (que la limpia) o hasta que la quites en Ajustes.
 
 ### Alternativa: emuladores con Google Play
 Aquí `-android` solo configura el proxy (avisa que no instaló la CA), y la CA va dentro del build debug de la app.

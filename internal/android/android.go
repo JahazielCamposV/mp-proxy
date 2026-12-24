@@ -28,21 +28,28 @@ const (
 	apexDir  = "/apex/com.android.conscrypt/cacerts"
 	tmpDir   = "/data/local/tmp"
 	ctDir    = "/data/misc/keychain/ct" // Certificate Transparency log list
+	userDir  = "/data/misc/user/0/cacerts-added"
+	userKeep = tmpDir + "/mpca-user" // while it exists the user CA is ours; holds the user's own copy, if any
 )
 
 // The CA goes into a tmpfs over the system store (a reboot discards it). Android 14+ reads the CAs from the
 // conscrypt APEX instead, and /apex is private per mount namespace, so there the store is also bind mounted over
 // the APEX one here, in each zygote (new apps inherit it) and in each running app. From Android 16 apps may
 // require Certificate Transparency, which our CA can't satisfy: an empty tmpfs hides the log list, and without
-// it CT isn't enforced. Android's sh is mksh.
+// it CT isn't enforced. Chrome (and Custom Tabs) only adds user CAs to its own root store, so the CA also goes
+// into the user store, which is on disk: unmount takes it out and puts back a copy the user had. Android's sh
+// is mksh.
 const scriptLib = `set -e
 D=` + storeDir + `
 A=` + apexDir + `
 C=` + ctDir + `
+UD=` + userDir + `
+M=` + userKeep + `
 Z="$(pidof zygote || true) $(pidof zygote64 || true)"
 # mounts can be stacked, so each one is undone repeatedly
 U="for i in 1 2 3 4 5; do umount -l $A 2>/dev/null || break; done
 for i in 1 2 3 4 5; do grep -q ' $D tmpfs ' /proc/mounts && umount -l $D || break; done"
+trust_changed() { am broadcast -a android.security.action.TRUST_STORE_CHANGED >/dev/null 2>&1 || true; }
 in_ns() { p=$1; shift; nsenter --mount=/proc/$p/ns/mnt -- "$@"; }
 # every app of every zygote, in parallel; one may die meanwhile
 in_apps() {
@@ -57,6 +64,15 @@ unmount() {
   if [ -d $A ]; then
     for z in $Z; do in_ns $z /system/bin/sh -c "$U" || true; done
     in_apps /system/bin/sh -c "$U"
+  fi
+  if [ -d $M ]; then
+    o=$(cat $M/ours 2>/dev/null || true)
+    [ -z "$o" ] || rm -f $UD/$o
+    for f in $M/*.0; do # moving it relabels it, and the system won't read it with the label of tmp
+      [ ! -e "$f" ] || { mv "$f" $UD/; chcon u:object_r:misc_user_data_file:s0 $UD/${f##*/}; }
+    done
+    rm -rf $M
+    trust_changed
   fi
   for m in $D $C; do
     if grep -q " $m tmpfs " /proc/mounts; then echo "no pude desmontar $m" >&2; return 1; fi
@@ -89,6 +105,21 @@ if [ -d $A ]; then
   for z in $Z; do in_ns $z /system/bin/mount --bind $D $A; done
   in_apps /system/bin/mount --bind $D $A
 fi
+mkdir $M
+chmod 700 $M
+echo %[2]s > $M/ours
+[ ! -e $UD/%[2]s ] || mv $UD/%[2]s $M/
+if [ ! -d $UD ]; then
+  mkdir -p $UD
+  chown system:system $UD
+  chmod 755 $UD
+  chcon u:object_r:misc_user_data_file:s0 $UD
+fi
+cp $F $UD/
+chown system:system $UD/%[2]s
+chmod 644 $UD/%[2]s
+chcon u:object_r:misc_user_data_file:s0 $UD/%[2]s
+trust_changed
 if [ %[3]d -ge 36 ] && [ -d $C ]; then # no directory, no list; the system creates it with its own owner
   mount -t tmpfs tmpfs $C
   chown root:root $C

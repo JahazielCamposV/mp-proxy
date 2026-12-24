@@ -175,27 +175,33 @@ pidof() { if [ $1 = zygote ]; then echo 10; else echo 20; fi; }
 ps() { printf '  PID\n  %s\n  %s\n' $(($4+1)) $(($4+2)); }
 chown() { :; }
 chcon() { [ "$FAIL" != chcon ]; }
+am() { :; }
 `
 	for name, tc := range map[string]struct {
-		api  int
-		fail string
-		noCT bool // the CT directory doesn't exist
+		api     int
+		fail    string
+		noCT    bool // the CT directory doesn't exist
+		userHad bool // the user store already has a mapproxy CA, installed by hand
 	}{
-		"before 14":           {33, "", false},
-		"14+":                 {35, "", false},
-		"16":                  {36, "", false},
-		"17":                  {37, "", false},
-		"17 without CT lists": {37, "", true},
-		"chcon fails":         {33, "chcon", false},
-		"zygote bind fails":   {35, "10 --bind", false},
-		"CT remount fails":    {37, "-o remount,ro", false},
+		"before 14":           {33, "", false, false},
+		"14+":                 {35, "", false, false},
+		"16":                  {36, "", false, false},
+		"17":                  {37, "", false, true},
+		"17 without CT lists": {37, "", true, false},
+		"chcon fails":         {33, "chcon", false, true},
+		"zygote bind fails":   {35, "10 --bind", false, false},
+		"CT remount fails":    {37, "-o remount,ro", false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			apex14 := tc.api >= 34
 			dir := t.TempDir()
 			ct := filepath.Join(dir, "ct")
 			store, apex, tmp, mounts := filepath.Join(dir, "store"), filepath.Join(dir, "apex"), filepath.Join(dir, "tmp"), filepath.Join(dir, "mounts")
+			user, keep := filepath.Join(dir, "user"), filepath.Join(tmp, "mpca-user")
 			files := map[string]string{filepath.Join(store, "system.0"): "s", filepath.Join(tmp, "ours.0"): "o", mounts: ""}
+			if tc.userHad {
+				files[filepath.Join(user, "ours.0")] = "u"
+			}
 			if apex14 {
 				files[filepath.Join(apex, "apex.0")] = "a"
 			}
@@ -210,7 +216,7 @@ chcon() { [ "$FAIL" != chcon ]; }
 					t.Fatal(err)
 				}
 			}
-			local := strings.NewReplacer(storeDir, store, apexDir, apex, ctDir, ct, "/proc/mounts", mounts)
+			local := strings.NewReplacer(storeDir, store, apexDir, apex, ctDir, ct, userDir, user, userKeep, keep, "/proc/mounts", mounts)
 			sh := func(script string) (string, error) {
 				cmd := exec.Command("sh", "-c", fakes+local.Replace(script))
 				cmd.Env = append(os.Environ(), "MOUNTS="+mounts, "FAIL="+tc.fail)
@@ -218,6 +224,21 @@ chcon() { [ "$FAIL" != chcon ]; }
 				return string(out), err
 			}
 			mounted := func() bool { b, _ := os.ReadFile(mounts); return len(b) > 0 }
+			// the user store holds want ("" = no file) and nothing of ours is kept aside
+			userCA := func(when, want string) {
+				t.Helper()
+				b, err := os.ReadFile(filepath.Join(user, "ours.0"))
+				if string(b) != want || (want == "") != (err != nil) {
+					t.Errorf("%s: user CA = %q, want %q", when, b, want)
+				}
+				if _, err := os.Stat(keep); err == nil {
+					t.Errorf("%s: %s left behind", when, keep)
+				}
+			}
+			original := ""
+			if tc.userHad {
+				original = "u"
+			}
 
 			out, err := sh(scriptLib + fmt.Sprintf(installScript, tmp, "ours.0", tc.api))
 			if (err != nil) != (tc.fail != "") || mounted() != (tc.fail == "") {
@@ -225,6 +246,11 @@ chcon() { [ "$FAIL" != chcon ]; }
 			}
 			if _, err := os.Stat(filepath.Join(tmp, "mpca")); err == nil {
 				t.Error("temporary files left behind")
+			}
+			if tc.fail != "" {
+				userCA("failed install", original)
+			} else if b, _ := os.ReadFile(filepath.Join(user, "ours.0")); string(b) != "o" {
+				t.Errorf("user CA after install = %q", b)
 			}
 			if tc.fail == "" {
 				hidden := strings.Contains(out, "mount -t tmpfs tmpfs "+ct+"\n") && strings.Contains(out, "mount -o remount,ro "+ct+"\n")
@@ -257,9 +283,14 @@ chcon() { [ "$FAIL" != chcon ]; }
 			if _, err := os.Stat(filepath.Join(tmp, "..", "store", want)); err != nil {
 				t.Error(err)
 			}
+			os.WriteFile(filepath.Join(tmp, "ours.0"), []byte("o"), 0o644) // pushed again
+			if out, err := sh(scriptLib + fmt.Sprintf(installScript, tmp, "ours.0", tc.api)); err != nil {
+				t.Fatalf("reinstall: %v\n%s", err, out)
+			}
 			if out, err := sh(removeScript); err != nil || mounted() {
 				t.Errorf("remove: err = %v, mounted = %v\n%s", err, mounted(), out)
 			}
+			userCA("after remove", original)
 		})
 	}
 }
